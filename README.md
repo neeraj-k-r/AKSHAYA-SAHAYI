@@ -1,525 +1,116 @@
-# 🏛️ AKSHAYA SAHAYI
+# Akshaya Sahayi
 
-> A Digital E-Governance Platform that streamlines citizen service requests, document verification, payment processing, and application tracking through Akshaya Centers.
+WhatsApp-based document verification for Kerala Akshaya Centers. Citizens chat with a Kapso WhatsApp bot, upload photos of their supporting documents, and an AI verifier (Google Gemini, with an OpenRouter free-vision fallback) checks each photo against the center's saved rules. Verified submissions appear on a React dashboard for center officials and superadmins.
 
----
+> Live backend: `https://akshaya-sahayi.onrender.com`
 
-## 📖 Overview
+## How it works
 
-AKSHAYA SAHAYI is a full-stack e-governance platform designed to simplify the process of applying for government services online. The platform connects **Citizens**, **Akshaya Center Officials**, and **System Administrators** through a secure role-based system, providing transparent application tracking similar to Flipkart's order tracking.
+1. Citizen picks a center and service in WhatsApp (Kapso interactive lists, served from this backend).
+2. Bot replies with the saved document requirements for that service (`document_rules` in Supabase, center-specific first).
+3. Citizen uploads a document photo; Kapso forwards it to `POST /api/webhook/document-upload`.
+4. Backend downloads the image (10s cap), then asks Gemini for a strict PASS/FAIL JSON verdict (20s total AI budget across a 6-model fallback chain, 8s per attempt, capped output tokens).
+5. If all Gemini models fail and `OPENROUTER_API_KEY` is set, a free OpenRouter vision model is tried (10s cap).
+6. On PASS the document is saved to `user_documents` (Supabase) and mirrored into `service_requests` (Postgres) with a per-center sequential queue token (`INC-001`, …). The reply message tells the citizen what is accepted and what is still remaining.
+7. Center officials / superadmins review everything on the dashboard.
 
-The platform minimizes paperwork, improves communication between citizens and Akshaya centers, enables secure online payments, and provides real-time status updates throughout the application lifecycle.
+## Repo layout
 
----
+```
+akshaya-backend/     Express API + WhatsApp webhooks + AI verification (deployed on Render)
+  server.js          All routes, session memory, Gemini/OpenRouter logic
+  setup-db.js        Creates akshaya_centers / service_requests tables
+  seed-rules.js      Seeds document_rules
+akshaya-dashboard/   Vite + React dashboard (run locally)
+  src/App.jsx        Login, stats, usage views, request cards, doc viewer
+  src/AddRuleForm.jsx Center rule editor (document guidelines)
+AKSHAYA-SAHAYI-main/ Stale mirror copy — not deployed, do not edit
+```
 
-# 🎯 Objectives
+## Prerequisites
 
-- Digitize government service applications.
-- Reduce manual paperwork.
-- Improve transparency in application processing.
-- Allow citizens to track applications in real time.
-- Enable secure online payments.
-- Simplify document verification.
-- Provide centralized service management for administrators.
+- Node.js 18+
+- PostgreSQL database (`DATABASE_URL`)
+- Supabase project (`SUPABASE_URL`, `SUPABASE_KEY`)
+- Google AI Studio key (`GEMINI_API_KEY`)
+- Kapso WhatsApp bot pointing its webhooks at the backend
+- Optional: OpenRouter key (`OPENROUTER_API_KEY`) for the free vision fallback
 
----
-
-# 👥 User Roles
-
-## 👤 Citizen
-
-Citizens can:
-
-- Register/Login
-- Browse available government services
-- View required documents
-- Upload required documents
-- Submit applications
-- Track application progress
-- Receive correction requests
-- Pay service fees online
-- Download completed certificates
-- View application history
-- Receive notifications
-
----
-
-## 🏢 Akshaya Center Official
-
-Officials can:
-
-- Login using admin-created accounts
-- View assigned applications
-- Review uploaded documents
-- Approve or reject documents
-- Request document corrections
-- Verify payments
-- Process applications
-- Upload completed certificates
-- Update application status
-- View transaction history
-
----
-
-## 👨‍💼 System Administrator
-
-Administrators can:
-
-- Manage Akshaya Centers
-- Create official accounts
-- Manage government services
-- Define required documents
-- Configure service fees
-- Enable/Disable online services
-- Monitor all applications
-- View reports & analytics
-- Manage users
-- Platform administration
-
----
-
-# 🚀 Features
-
-## Citizen Portal
-
-- Service Catalog
-- Online Application Submission
-- Document Upload
-- Real-time Status Tracking
-- Payment Gateway
-- Certificate Download
-- Notifications
-- Profile Management
-
----
-
-## Akshaya Dashboard
-
-- Application Review
-- Document Verification
-- Correction Requests
-- Payment Verification
-- Certificate Upload
-- Status Management
-- Revenue Dashboard
-
----
-
-## Admin Dashboard
-
-- Service Management
-- Akshaya Center Management
-- User Management
-- Reports
-- Analytics
-- Platform Settings
-
----
-
-# 📌 Government Service Workflow
+## Environment variables (names only — never commit values)
 
 ```text
-Citizen
-
-↓
-
-Select Government Service
-
-↓
-
-View Required Documents
-
-↓
-
-Upload Documents
-
-↓
-
-Submit Application
-
-↓
-
-Akshaya Center Review
-
-↓
-
-Approved?
-        │
-        ├── No
-        │
-        ├── Correction Requested
-        │
-        └── Citizen Reuploads
-        │
-        ▼
-      Review Again
-
-↓
-
-Payment Request
-
-↓
-
-Online Payment
-
-↓
-
-Payment Verified
-
-↓
-
-Processing
-
-↓
-
-Certificate Generated
-
-↓
-
-Citizen Downloads Certificate
+PORT
+DATABASE_URL
+SUPABASE_URL
+SUPABASE_KEY            # or SUPABASE_ANON_KEY
+GEMINI_API_KEY
+OPENROUTER_API_KEY      # optional free vision fallback
+OPENROUTER_MODEL        # optional, default: openrouter/free
+CLOUDINARY_CLOUD_NAME / CLOUDINARY_API_KEY / CLOUDINARY_API_SECRET
+JWT_SECRET
+KAPSO_API_KEY
+KAPSO_PHONE_ID
+KAPSO_WEBHOOK_SECRET
+KAPSO_WEBHOOK_URL       # optional auto-sync on center creation
+VITE_API_URL            # dashboard only: backend URL (defaults to Render)
 ```
 
----
+`.env` and `local_db.json` are git-ignored. If a secret ever lands in git history, rotate it immediately — purging history does not un-see it.
 
-# 📍 Application Status Flow
+## Run locally
 
-Applications pass through multiple stages.
+```bash
+# Terminal 1 — backend (http://localhost:5000)
+cd akshaya-backend
+node server.js
 
-```text
-Submitted
-
-↓
-
-Under Review
-
-↓
-
-Correction Required
-
-↓
-
-Documents Verified
-
-↓
-
-Payment Pending
-
-↓
-
-Payment Completed
-
-↓
-
-Processing
-
-↓
-
-Completed
-
-↓
-
-Certificate Downloaded
+# Terminal 2 — dashboard (http://localhost:5173)
+cd akshaya-dashboard
+npm run dev
 ```
 
-Each status includes
-
-- Timestamp
-- Officer Remarks
-- Progress Indicator
-
----
-
-# 💳 Payment Flow
-
-- Citizen submits application.
-- Official verifies documents.
-- Payment request generated.
-- Citizen pays securely through Razorpay.
-- Payment status updated.
-- Official processes application.
-- Certificate delivered.
-
----
-
-# 📂 Core Modules
-
-## Citizen Module
-
-- Dashboard
-- Government Services
-- Apply for Service
-- My Applications
-- Application Tracking
-- Payments
-- Notifications
-- Profile
-
----
-
-## Official Module
-
-- Dashboard
-- Pending Applications
-- Review Documents
-- Correction Requests
-- Payment Verification
-- Completed Applications
-- Profile
-
----
-
-## Administrator Module
-
-- Dashboard
-- Manage Government Services
-- Manage Required Documents
-- Manage Akshaya Centers
-- Manage Officials
-- View Reports
-- User Management
-- Platform Settings
-
----
-
-# 🏗️ System Architecture
-
-```text
-                 React Frontend
-                       │
-        ┌──────────────┼──────────────┐
-        │              │              │
-Citizen Dashboard  Official Dashboard  Admin Dashboard
-        │              │              │
-        └──────────────┼──────────────┘
-                       │
-                 Express Backend
-                       │
-      ┌──────────┬────────────┬──────────┐
-      │          │            │          │
- Supabase   Cloudinary   Razorpay   WhatsApp Bot
-      │          │            │          │
- Database   File Storage   Payments   Messaging
-```
-
----
-
-# 🛠️ Technology Stack
-
-## Frontend
-
-- React.js
-- Vite
-- Tailwind CSS
-- React Router
-- Axios
-- React Icons
-- Framer Motion
-
----
-
-## Backend
-
-- Node.js
-- Express.js
-
----
-
-## Database
-
-- Supabase PostgreSQL
-
----
-
-## Storage
-
-- Cloudinary
-
----
-
-## Payment Gateway
-
-- Razorpay
-
----
-
-## Messaging
-
-- Kapso WhatsApp API
-
----
-
-# 📁 Proposed Folder Structure
-
-```
-src/
-
-├── assets/
-├── components/
-│   ├── layout/
-│   ├── cards/
-│   ├── tables/
-│   ├── forms/
-│   ├── timeline/
-│   ├── ui/
-│   └── common/
-│
-├── pages/
-│   ├── admin/
-│   ├── official/
-│   ├── citizen/
-│   ├── auth/
-│   └── public/
-│
-├── layouts/
-├── routes/
-├── hooks/
-├── services/
-├── context/
-├── utils/
-├── data/
-└── App.jsx
-```
-
----
-
-# 🗃️ Database Tables
-
-- Users
-- Akshaya Centers
-- Government Services
-- Required Documents
-- Applications
-- Uploaded Documents
-- Payments
-- Notifications
-- Status History
-
----
-
-# 📊 Dashboard Features
-
-## Admin Dashboard
-
-- Total Applications
-- Total Citizens
-- Total Officials
-- Total Revenue
-- Service Statistics
-- Monthly Reports
-- Activity Timeline
-
----
-
-## Official Dashboard
-
-- Pending Reviews
-- Processing Applications
-- Completed Applications
-- Today's Revenue
-- Payment History
-
----
-
-## Citizen Dashboard
-
-- Application Summary
-- Recent Applications
-- Status Timeline
-- Notifications
-- Payment History
-
----
-
-# 📦 Project Status
-
-### Phase 1 (Current)
-
-- UI/UX Design
-- React Dashboard
-- Reusable Components
-- Responsive Layout
-- Mock Data Integration
-
----
-
-### Phase 2
-
-- Supabase Integration
-- REST APIs
-- Authentication
-- Role-Based Access
-- CRUD Operations
-
----
-
-### Phase 3
-
-- Cloudinary Integration
-- Razorpay Payment Integration
-- Application Tracking
-- Notifications
-
----
-
-### Phase 4
-
-- WhatsApp Bot Integration
-- AI Assistant
-- Report Generation
-- Deployment
-
----
-
-# 🔒 Security (Planned)
-
-- JWT Authentication
-- Role-Based Access Control (RBAC)
-- Secure File Uploads
-- HTTPS
-- Password Hashing
-- Protected Routes
-- Secure Payment Verification
-
----
-
-# 🌟 Future Enhancements
-
-- Mobile Application
-- AI Chatbot Assistance
-- WhatsApp-Based Application Tracking
-- SMS Notifications
-- Email Notifications
-- OCR-Based Document Verification
-- Multi-language Support
-- QR Code Certificate Verification
-- Digital Signature Support
-- Government API Integrations
-
----
-
-# 🎓 Academic Project
-
-**Project Title**
-
-**AKSHAYA SAHAYI – A Digital E-Governance Platform for Citizen Service Management**
-
-This project is developed as a full-stack academic project demonstrating modern web development practices, secure role-based access, cloud storage integration, online payment processing, and real-time government service tracking.
-
----
-
-## 👨‍💻 Developed Using
-
-- React.js
-- Tailwind CSS
-- Node.js
-- Express.js
-- Supabase
-- Cloudinary
-- Razorpay
-- Kapso WhatsApp API
-
----
-
-## 📜 License
-
-This project is developed for educational and academic purposes.
+Superadmin demo login: `admin@akshaya.com` / `admin123` (placeholder — change it).
+
+## API reference
+
+| Method | Route | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/public/centers` | no | Center list + Kapso interactive-list options |
+| POST | `/api/webhook/chat` | no | Service selection → saved requirements reply |
+| POST | `/api/webhook/document-upload` | no | Photo verification (Kapso) |
+| POST | `/api/webhook/document-upload-legacy` | no | Legacy Cloudinary upload flow |
+| POST | `/api/auth/login` | no | Dashboard login → JWT |
+| PUT | `/api/auth/change-password` | JWT | Change own password |
+| POST | `/api/admin/create-center` | superadmin | Create center account (+ Kapso sync) |
+| GET | `/api/dashboard/requests` | JWT | Requests (all for superadmin, own center otherwise) |
+| POST | `/api/add-rule` | — | Save a document rule (embedding optional) |
+| PUT | `/api/edit-rule/:id` | — | Edit a document rule |
+| GET | `/api/center-rules/:centerId` | — | Rules for the dashboard editor |
+| GET | `/api/debug/gemini` | — | Check which Gemini models answer |
+
+Webhook replies use `{ success, reply_message, verification_status, is_valid, ... }`, which the Kapso workflow forwards to WhatsApp.
+
+## Dashboard
+
+- Stat cards: applications, services, citizens, documents
+- Search + service filter chips (search also matches center codes)
+- Request cards grouped per citizen application, with document viewer modal
+- Center rule editor, create-center panel (superadmin), change password
+- **Superadmin only:** center-wise usage table and interactive usage graph (metric toggle, click a bar to filter), seeded with the full center registry so zero-activity centers appear
+
+## AI verification design
+
+- 6-model Gemini chain (`flash-lite-latest` → `flash-latest` → `2.5-flash-lite` → `2.0-flash-lite` → `2.5-flash` → `2.0-flash`), one attempt each, no backoff sleeps
+- 8s cap per attempt + 20s total AI budget so Kapso always gets a reply in time
+- Only PASS verdicts are persisted; FAIL/RETRY save nothing
+- Per-center sequential queue tokens per service (`INC-001`, …), counted from saved rows
+
+## Deployment
+
+- Backend deploys from `main` on Render (`node server.js`). Confirm env vars in the Render dashboard after every key rotation.
+- Dashboard has no production host configured; run with `npm run dev` or `npm run build` + any static host.
+
+## Project status
+
+Live: WhatsApp intake, AI verification with fallbacks, dashboard review, center management, usage analytics.
+Not implemented: online payments, citizen web portal, SMS/email notifications, OCR-only mode.
